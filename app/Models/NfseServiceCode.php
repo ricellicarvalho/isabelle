@@ -12,6 +12,8 @@ class NfseServiceCode extends Model
     use HasFactory, SoftDeletes;
 
     protected $fillable = [
+        'asaas_sandbox',
+        'asaas_production',
         'tipo_servico',
         'descricao',
         'item_lista_servico',
@@ -27,6 +29,8 @@ class NfseServiceCode extends Model
     protected function casts(): array
     {
         return [
+            'asaas_sandbox' => 'array',
+            'asaas_production' => 'array',
             'aliquota' => 'decimal:2',
             'ativo'    => 'boolean',
         ];

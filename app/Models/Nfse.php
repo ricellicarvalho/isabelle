@@ -13,6 +13,20 @@ class Nfse extends Model
     use HasFactory, SoftDeletes;
 
     protected $fillable = [
+        'provider',
+        'asaas_environment',
+        'asaas_id',
+        'asaas_customer_id',
+        'asaas_reference',
+        'asaas_source',
+        'asaas_status',
+        'asaas_request',
+        'asaas_pdf_url',
+        'asaas_xml_url',
+        'asaas_checked_at',
+        'asaas_cancellation_requested_at',
+        'client_id',
+        'nfse_service_code_id',
         'contract_id',
         'contract_version_id',
         'receivable_id',
@@ -46,6 +60,7 @@ class Nfse extends Model
     protected function casts(): array
     {
         return [
+            'asaas_request' => 'array',
             'valor' => 'decimal:2',
             'aliquota' => 'decimal:2',
             'valor_iss' => 'decimal:2',
@@ -82,6 +97,11 @@ class Nfse extends Model
     public function isCancelada(): bool
     {
         return $this->status === 'cancelada';
+    }
+
+    public function client(): BelongsTo
+    {
+        return $this->belongsTo(Client::class)->withTrashed();
     }
 
     public function contract(): BelongsTo

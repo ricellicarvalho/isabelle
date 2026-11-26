@@ -48,6 +48,8 @@ class Client extends Model
         'cadastro_token_expira_em',
         'cadastro_preenchido',
         'municipio_ibge',
+        'iss_substituto_gurupi',
+        'iss_retido_historico',
         'created_by',
         'deleted_by',
     ];
@@ -55,11 +57,28 @@ class Client extends Model
     protected function casts(): array
     {
         return [
+            'iss_substituto_gurupi' => 'boolean',
+            'iss_retido_historico' => 'boolean',
             'nr1_checklist' => 'array',
             'telefones' => 'array',
             'cadastro_token_expira_em' => 'datetime',
             'cadastro_preenchido' => 'boolean',
         ];
+    }
+
+    public function issRetentionHint(): string
+    {
+        $status = match ($this->iss_substituto_gurupi) {
+            true => 'Marcado como substituto tributário de ISS em Gurupi.',
+            false => 'Marcado como não substituto tributário de ISS em Gurupi.',
+            null => 'Condição de substituto tributário de ISS em Gurupi ainda não confirmada.',
+        };
+
+        if ($this->iss_retido_historico) {
+            $status .= ' Há registro histórico de ISS retido para este CNPJ.';
+        }
+
+        return $status;
     }
 
     protected function razaoSocial(): Attribute

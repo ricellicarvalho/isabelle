@@ -17,3 +17,5 @@ Schedule::command('alerts:expiring')
     ->dailyAt('07:00')
     ->timezone('America/Araguaina')
     ->withoutOverlapping();
+
+Schedule::command('nfse:reconcile-asaas')->everyMinute()->withoutOverlapping();

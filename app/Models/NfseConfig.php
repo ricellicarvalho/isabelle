@@ -12,6 +12,8 @@ class NfseConfig extends Model
 {
     use HasFactory, SoftDeletes;
 
+    protected $hidden = ['usuario_prefeitura', 'senha_prefeitura', 'frase_secreta', 'chave_acesso', 'chave_autorizacao'];
+
     protected $fillable = [
         'cnpj',
         'inscricao_municipal',

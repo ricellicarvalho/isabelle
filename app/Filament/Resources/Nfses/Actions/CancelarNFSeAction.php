@@ -2,79 +2,37 @@
 
 namespace App\Filament\Resources\Nfses\Actions;
 
-use App\Jobs\CancelarNFSeJob;
 use App\Models\Nfse;
-use App\Models\NfseConfig;
+use App\Services\Asaas\Invoices;
 use Filament\Actions\Action;
-use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Notifications\Notification;
+use Illuminate\Support\Facades\Gate;
+use App\Services\Asaas\IntegrationException;
 
 class CancelarNFSeAction
 {
     public static function make(): Action
     {
         return Action::make('cancelarNfse')
-            ->label('Cancelar NFSe')
+            ->label('Solicitar cancelamento')
             ->icon('heroicon-o-x-circle')
             ->color('danger')
-            ->visible(fn (Nfse $record): bool => $record->isEmitida())
+            ->visible(fn (Nfse $record) => $record->isEmitida() && $record->provider === 'asaas' && $record->asaas_status === 'AUTHORIZED'
+                && $record->asaas_cancellation_requested_at === null && Gate::allows('update', $record))
             ->requiresConfirmation()
-            ->modalHeading('Cancelar Nota Fiscal')
-            ->modalDescription('Esta operação cancela a NFSe junto à prefeitura e não pode ser desfeita.')
-            ->modalWidth('lg')
-            ->form([
-                Select::make('codigo_cancelamento')
-                    ->label('Código de Cancelamento')
-                    ->required()
-                    ->native(false)
-                    ->options([
-                        '1' => '1 — Erro na emissão',
-                        '2' => '2 — Serviço não prestado',
-                        '3' => '3 — Duplicidade da nota',
-                        '4' => '4 — Erro de assinatura',
-                        '5' => '5 — Abatimento incorreto do ISS',
-                        '6' => '6 — Imposto zerado — ISS a ser retido',
-                    ]),
-
-                Textarea::make('motivo_cancelamento')
-                    ->label('Motivo do Cancelamento')
-                    ->required()
-                    ->rows(3)
-                    ->minLength(10)
-                    ->maxLength(500)
-                    ->placeholder('Descreva o motivo do cancelamento...'),
-            ])
+            ->modalHeading('Solicitar cancelamento da NFS-e')
+            ->modalDescription('Se o Asaas confirmar o cancelamento, a ação não poderá ser desfeita.')
+            ->modalSubmitActionLabel('Solicitar cancelamento')
+            ->schema([Textarea::make('motivo')->label('Motivo')->required()->minLength(10)->maxLength(500)])
             ->action(function (array $data, Nfse $record): void {
-                $config = NfseConfig::ativa();
-
-                if (! $config) {
-                    Notification::make()
-                        ->title('Configuração NFSe não encontrada')
-                        ->body('Cadastre os dados do prestador antes de cancelar.')
-                        ->danger()
-                        ->send();
-
-                    return;
+                Gate::authorize('update', $record);
+                try {
+                    app(Invoices::class)->cancel($record, $data['motivo']);
+                    Notification::make()->title('Solicitação encaminhada ao Asaas')->success()->send();
+                } catch (IntegrationException $exception) {
+                    Notification::make()->title('Cancelamento sem confirmação')->body($exception->getMessage())->warning()->send();
                 }
-
-                if (blank($record->xml)) {
-                    Notification::make()
-                        ->title('XML da NFSe não disponível')
-                        ->body('Não é possível cancelar uma NFSe sem o XML original.')
-                        ->danger()
-                        ->send();
-
-                    return;
-                }
-
-                CancelarNFSeJob::dispatch($record, $data['motivo_cancelamento'], $data['codigo_cancelamento']);
-
-                Notification::make()
-                    ->title('Cancelamento enviado para processamento')
-                    ->body("NFSe #{$record->numero} está sendo cancelada.")
-                    ->warning()
-                    ->send();
             });
     }
 }

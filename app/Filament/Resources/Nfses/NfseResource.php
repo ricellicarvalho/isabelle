@@ -30,7 +30,7 @@ class NfseResource extends Resource
     public static function getNavigationBadge(): ?string
     {
         $emitidas = static::getModel()::where('status', 'emitida')
-            ->where('ambiente', config('nfse.ambiente'))
+            ->where('ambiente', config('asaas.environment') === 'production' ? '1' : '2')
             ->count();
 
         return $emitidas > 0 ? (string) $emitidas : null;

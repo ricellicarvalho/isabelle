@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Clients\Schemas;
 
 use App\Support\FiscalDocument;
+use App\Models\Client;
 use Filament\Forms\Components\Checkbox;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Placeholder;
@@ -96,11 +97,14 @@ class ClientForm
                                             ->unique(ignoreRecord: true),
 
                                         TextInput::make('razao_social')
-                                            ->label(fn (Get $get): string => $get('tipo_pessoa') === 'pf' ? 'Nome' : 'Razão Social')
+                                            ->label(fn (Get $get): string => match ($get('tipo_pessoa')) {
+                                                'pf' => 'Nome',
+                                                'caepf' => 'Nome ou Razão Social',
+                                                default => 'Razão Social',
+                                            })
                                             ->required()
                                             ->maxLength(255)
-                                            ->columnSpanFull()
-                                            ->hidden(fn (Get $get): bool => $get('tipo_pessoa') === 'caepf'),
+                                            ->columnSpanFull(),
 
                                         TextInput::make('nome_fantasia')
                                             ->label('Nome Fantasia')
@@ -137,6 +141,9 @@ class ClientForm
                                     ->components([
                                         TextInput::make('cep')
                                             ->label('CEP')
+                                            ->required()
+                                            ->regex('/^[0-9]{5}-?[0-9]{3}$/D')
+                                            ->validationMessages(['regex' => 'Informe um CEP com 8 dígitos.'])
                                             ->mask('99999-999')
                                             ->maxLength(9)
                                             ->placeholder('00000-000')
@@ -155,10 +162,12 @@ class ClientForm
 
                                         TextInput::make('endereco')
                                             ->label('Logradouro')
+                                            ->required()
                                             ->maxLength(255),
 
                                         TextInput::make('numero')
                                             ->label('Número')
+                                            ->required()
                                             ->maxLength(20),
 
                                         TextInput::make('complemento')
@@ -167,6 +176,7 @@ class ClientForm
 
                                         TextInput::make('bairro')
                                             ->label('Bairro')
+                                            ->required()
                                             ->maxLength(255),
 
                                         Select::make('uf')
@@ -175,13 +185,16 @@ class ClientForm
                                             ->searchable()
                                             ->native(false)
                                             ->live()
-                                            ->afterStateUpdated(fn (Set $set) => $set('cidade', null)),
+                                            ->afterStateUpdated(function (Set $set): void {
+                                                $set('cidade', null);
+                                                $set('municipio_ibge', null);
+                                            }),
 
                                         Select::make('cidade')
                                             ->label('Cidade')
                                             ->options(function (Get $get, ?string $state): array {
-                                                $uf = $get('uf');
-                                                $cidades = $uf ? self::cidadesPorUf($uf) : [];
+                                                $nomes = array_keys(self::municipiosPorUf($get('uf')));
+                                                $cidades = array_combine($nomes, $nomes);
 
                                                 // Inclui o valor atual para não perder dados legados
                                                 if (filled($state) && ! isset($cidades[$state])) {
@@ -191,13 +204,28 @@ class ClientForm
                                                 return $cidades;
                                             })
                                             ->searchable()
-                                            ->native(false),
+                                            ->native(false)
+                                            ->live()
+                                            ->afterStateUpdated(fn (?string $state, Get $get, Set $set) =>
+                                                $set('municipio_ibge', self::codigoMunicipio($get('uf'), $state))),
 
-                                        \Filament\Forms\Components\TextInput::make('municipio_ibge')
+                                        Select::make('iss_substituto_gurupi')
+                                            ->label('Substituto tributário de ISS em Gurupi')
+                                            ->boolean('Sim', 'Não', 'Não confirmado')
+                                            ->helperText(fn (?Client $record) => $record?->issRetentionHint()
+                                                ?? 'Confirme o enquadramento do tomador com a contabilidade.'),
+
+                                        TextInput::make('municipio_ibge')
                                             ->label('Código IBGE do Município')
-                                            ->maxLength(7)
+                                            ->mask('9999999')
+                                            ->regex('/^[0-9]{7}$/D')
                                             ->placeholder('1709500')
-                                            ->helperText(new HtmlString('<span style="color:#dc2626;">7 dígitos — obrigatório para emissão de NFSe. Ex: 1709500 = Gurupi-TO</span>')),
+                                            ->helperText('Preenchido pela cidade e UF ou pelo CEP. Se a consulta estiver indisponível, informe os sete dígitos manualmente.')
+                                            ->afterStateHydrated(function (TextInput $component, Get $get, ?string $state): void {
+                                                if (blank($state)) {
+                                                    $component->state(self::codigoMunicipio($get('uf'), $get('cidade')));
+                                                }
+                                            }),
                                     ]),
                             ]),
 
@@ -214,6 +242,7 @@ class ClientForm
 
                                         TextInput::make('email')
                                             ->label('E-mail')
+                                            ->required()
                                             ->email()
                                             ->rule('email:rfc,dns')
                                             ->maxLength(255)
@@ -628,6 +657,10 @@ class ClientForm
                 $set('bairro', $data['bairro'] ?? '');
                 $set('uf', $data['uf'] ?? '');
                 $set('cidade', $data['localidade'] ?? '');
+                $code = (string) ($data['ibge'] ?? '');
+                $set('municipio_ibge', preg_match('/^[0-9]{7}$/D', $code)
+                    ? $code
+                    : self::codigoMunicipio($data['uf'] ?? null, $data['localidade'] ?? null));
             }
         } catch (\Throwable) {
             // Falha silenciosa — o usuário preenche manualmente
@@ -638,25 +671,39 @@ class ClientForm
      * Retorna as cidades de uma UF via API IBGE.
      * Resultado em cache por 24h para não sobrecarregar a API.
      */
-    public static function cidadesPorUf(string $uf): array
+    private static function municipiosPorUf(?string $uf): array
     {
-        return cache()->remember("ibge_cidades_{$uf}", 86400, function () use ($uf): array {
+        if ($uf === null || ! isset(self::ufs()[$uf])) {
+            return [];
+        }
+
+        return cache()->remember("ibge_municipios_codigos_{$uf}", 86400, function () use ($uf): ?array {
             try {
                 $response = Http::timeout(5)
                     ->get("https://servicodados.ibge.gov.br/api/v1/localidades/estados/{$uf}/municipios");
 
                 if ($response->successful()) {
-                    return collect($response->json())
-                        ->pluck('nome', 'nome')
-                        ->sort()
-                        ->toArray();
+                    $municipios = collect($response->json())->pluck('id', 'nome')->sortKeys()->all();
+
+                    return $municipios === [] ? null : $municipios;
                 }
-            } catch (\Throwable) {
-                // fallback silencioso
+            } catch (\Illuminate\Http\Client\ConnectionException) {
+                // Permite preencher manualmente e consultar novamente depois.
             }
 
-            return [];
-        });
+            return null;
+        }) ?? [];
+    }
+
+    private static function codigoMunicipio(?string $uf, ?string $cidade): ?string
+    {
+        if (blank($cidade)) {
+            return null;
+        }
+
+        $code = (string) (self::municipiosPorUf($uf)[$cidade] ?? '');
+
+        return preg_match('/^[0-9]{7}$/D', $code) ? $code : null;
     }
 
     private static function ufs(): array

@@ -118,6 +118,23 @@ class AdminPanelProvider extends PanelProvider
                 PanelsRenderHook::HEAD_END,
                 fn (): HtmlString => new HtmlString(<<<'HTML'
                 <style>
+                .nfse-modal-section {
+                    --nfse-header-background: #e0f2fe;
+                    --nfse-header-border: #bae6fd;
+                }
+                .dark .nfse-modal-section {
+                    --nfse-header-background: #102e46;
+                    --nfse-header-border: #286386;
+                }
+                .nfse-modal-section > .fi-section > .fi-section-header,
+                .fi-section.nfse-modal-section > .fi-section-header {
+                    border-radius: 0.75rem 0.75rem 0 0;
+                    border-bottom: 1px solid var(--nfse-header-border);
+                    background-color: var(--nfse-header-background);
+                }
+                .nfse-row-actions .fi-dropdown-list-item-label {
+                    white-space: nowrap;
+                }
                 .fi-sidebar {
                     background-color: #FFFFFF !important;
                     border-right: 1px solid rgba(0, 0, 0, 0.12) !important;

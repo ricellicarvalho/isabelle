@@ -2,7 +2,6 @@
 
 namespace App\Filament\Resources\NfseServiceCodes\Tables;
 
-use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
@@ -42,8 +41,22 @@ class NfseServiceCodesTable
                     ->placeholder('—'),
 
                 TextColumn::make('aliquota')
-                    ->label('ISS %')
+                    ->label('ISS % no legado')
+                    ->placeholder('—')
                     ->formatStateUsing(fn ($state): string => number_format((float) $state, 2, ',', '.') . '%'),
+
+                TextColumn::make('asaas_mapping')
+                    ->label('Mapeamento Asaas')
+                    ->state(function (\App\Models\NfseServiceCode $record): string {
+                        $mapping = $record->{'asaas_'.\App\Services\Asaas\Api::environment()} ?? [];
+                        try {
+                            \App\Services\Asaas\ServiceMapping::validate($mapping);
+
+                            return 'Conferido localmente';
+                        } catch (\App\Services\Asaas\IntegrationException) {
+                            return 'Mapeamento pendente';
+                        }
+                    }),
 
                 IconColumn::make('ativo')
                     ->label('Ativo')
@@ -51,7 +64,24 @@ class NfseServiceCodesTable
             ])
             ->actions([
                 EditAction::make(),
-                DeleteAction::make(),
+                \Filament\Actions\Action::make('validarCodigoAsaas')
+                    ->label('Validar código para o Asaas')
+                    ->visible(fn (\App\Models\NfseServiceCode $record) => \Illuminate\Support\Facades\Gate::allows('update', $record))
+                    ->action(function (\App\Models\NfseServiceCode $record): void {
+                        \Illuminate\Support\Facades\Gate::authorize('update', $record);
+                        $mapping = $record->{'asaas_'.\App\Services\Asaas\Api::environment()} ?? [];
+                        $code = data_get($mapping, 'taxes.federalServiceTaxCode') ?? $record->codigo_tributacao_nacional;
+                        try {
+                            $found = app(\App\Services\Asaas\Catalog::class)->federalServiceExists((string) $code);
+                            \Filament\Notifications\Notification::make()
+                                ->title($found ? 'Código encontrado no catálogo nacional' : 'Código ausente no catálogo nacional')
+                                ->body('A consulta ao catálogo confirma a existência do código. A equivalência fiscal e o código municipal exigem conferência.')
+                                ->send();
+                        } catch (\App\Services\Asaas\IntegrationException $exception) {
+                            \Filament\Notifications\Notification::make()->title('Consulta indisponível')
+                                ->body($exception->getMessage())->danger()->send();
+                        }
+                    }),
             ]);
     }
 }

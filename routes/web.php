@@ -68,6 +68,11 @@ Route::get('/boleto/{boleto}/pdf', function (BankBoleto $boleto) {
 
 // Download de NFSe em PDF — URL assinada com validade de 30 min
 Route::get('/nfse/{nfse}/pdf', function (Nfse $nfse) {
+    \Illuminate\Support\Facades\Gate::authorize('view', $nfse);
+    if ($nfse->provider === 'asaas') {
+        return app(\App\Services\Asaas\Documents::class)->download($nfse, 'pdf');
+    }
+
     abort_unless(filled($nfse->pdf), 404, 'PDF não disponível para esta NFSe.');
 
     $numero = $nfse->numero ?? "RPS-{$nfse->numero_rps}";
@@ -80,6 +85,11 @@ Route::get('/nfse/{nfse}/pdf', function (Nfse $nfse) {
 
 // Download de NFSe em XML — URL assinada com validade de 30 min
 Route::get('/nfse/{nfse}/xml', function (Nfse $nfse) {
+    \Illuminate\Support\Facades\Gate::authorize('view', $nfse);
+    if ($nfse->provider === 'asaas') {
+        return app(\App\Services\Asaas\Documents::class)->download($nfse, 'xml');
+    }
+
     abort_unless(filled($nfse->xml), 404, 'XML não disponível para esta NFSe.');
 
     $numero = $nfse->numero ?? "RPS-{$nfse->numero_rps}";
