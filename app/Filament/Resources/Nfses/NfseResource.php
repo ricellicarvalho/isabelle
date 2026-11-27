@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Nfses;
 
 use App\Filament\Resources\Nfses\Pages\ListNfses;
+use App\Filament\Resources\Nfses\Pages\InvoicePendingList;
 use App\Filament\Resources\Nfses\Tables\NfsesTable;
 use App\Models\Nfse;
 use BackedEnum;
@@ -65,6 +66,7 @@ class NfseResource extends Resource
     {
         return [
             'index' => ListNfses::route('/'),
+            'pending' => InvoicePendingList::route('/pendencias'),
         ];
     }
 }

@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Filament\Resources\Clients\Pages\CreateClient;
 use App\Filament\Resources\Clients\Pages\EditClient;
 use App\Filament\Resources\Nfses\Pages\ListNfses;
+use App\Filament\Resources\Nfses\Pages\InvoicePendingList;
 use App\Filament\Resources\NfseServiceCodes\Pages\EditNfseServiceCode;
 use App\Filament\Resources\Contracts\Pages\ListContracts;
 use App\Filament\Resources\Receivables\Pages\ListReceivables;
@@ -498,7 +499,7 @@ class AsaasNfseTest extends TestCase
     public function test_contracts_and_receivables_offer_only_individual_invoice_actions(): void
     {
         [$user, $client, $service] = $this->invoiceFixtures();
-        foreach (['ViewAny:Contract', 'ViewAny:Receivable', 'View:Receivable', 'Create:Nfse', 'View:Nfse'] as $permission) {
+        foreach (['ViewAny:Contract', 'ViewAny:Receivable', 'View:Receivable', 'Create:Nfse', 'View:Nfse', 'ViewAny:Nfse'] as $permission) {
             $user->givePermissionTo(Permission::findOrCreate($permission, 'web'));
         }
 
@@ -522,6 +523,25 @@ class AsaasNfseTest extends TestCase
                 ->assertTableBulkActionDoesNotExist('emitirNfseLote');
         }
 
+        $firstReceivable = Receivable::findOrFail($rows[0]['receivable_id']);
+        $secondReceivable = Receivable::findOrFail($rows[1]['receivable_id']);
+        foreach ([
+            [ListContracts::class, $contract, 'Contrato NFSE-1 (integral)'],
+            [ListReceivables::class, $firstReceivable, 'Parcela 1 do contrato NFSE-1'],
+        ] as [$pageClass, $record, $origin]) {
+            $page = Livewire::actingAs($user)->test($pageClass)->mountTableAction('emitirNfse', $record);
+            self::assertStringContainsString($origin, (string) $page->instance()->getMountedAction()->getModalDescription());
+        }
+        $period = ['mes' => $firstReceivable->data_vencimento->month, 'ano' => $firstReceivable->data_vencimento->year];
+        Livewire::actingAs($user)->test(InvoicePendingList::class)
+            ->assertStatus(200)
+            ->filterTable('periodo', $period)
+            ->filterTable('client_id', $client->id)
+            ->filterTable('contract_id', $contract->id)
+            ->assertCanSeeTableRecords([$firstReceivable])
+            ->assertTableActionVisible('emitirNfse', $firstReceivable)
+            ->assertTableColumnStateSet('situacao_fiscal', 'sem_nota', $firstReceivable);
+
         $invoices = app(Invoices::class);
         foreach ($rows as $row) {
             $receivable = Receivable::findOrFail($row['receivable_id']);
@@ -532,8 +552,18 @@ class AsaasNfseTest extends TestCase
 
         $this->assertDatabaseCount('nfses', 2);
         self::assertSame(['1', '2'], Nfse::orderBy('receivable_id')->pluck('iss_retido')->all());
-        $firstReceivable = Receivable::findOrFail($rows[0]['receivable_id']);
         $firstReceivable->nfses()->firstOrFail()->update(['status' => 'emitida', 'asaas_status' => 'AUTHORIZED', 'numero' => '123']);
+        Livewire::actingAs($user)->test(InvoicePendingList::class)
+            ->filterTable('periodo', $period)
+            ->assertCanNotSeeTableRecords([$firstReceivable])
+            ->filterTable('situacao_fiscal', 'emitida')
+            ->assertCanSeeTableRecords([$firstReceivable])
+            ->assertCanNotSeeTableRecords([$secondReceivable])
+            ->assertTableActionVisible('verNfseOrigem', $firstReceivable)
+            ->assertTableActionHidden('emitirNfse', $firstReceivable)
+            ->filterTable('periodo', ['mes' => null, 'ano' => null])
+            ->filterTable('situacao_fiscal', 'em_andamento')
+            ->assertCanSeeTableRecords([$secondReceivable]);
         $receivablesPage = Livewire::actingAs($user)->test(ListReceivables::class)
             ->assertTableActionHidden('emitirNfse', $firstReceivable)
             ->assertTableActionVisible('verNfseOrigem', $firstReceivable)

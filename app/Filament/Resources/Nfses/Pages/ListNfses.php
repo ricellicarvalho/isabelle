@@ -93,6 +93,12 @@ class ListNfses extends ListRecords
                         'portalConfirmedLocally' => $portalConfirmedLocally,
                     ]);
                 }),
+            Action::make('pendenciasDeEmissao')
+                ->label('Pendências de emissão')
+                ->icon('heroicon-o-document-magnifying-glass')
+                ->color('info')
+                ->visible(fn (): bool => InvoicePendingList::canAccess())
+                ->url(fn (): string => NfseResource::getUrl('pending')),
             EmitirNFSeAction::make(standalone: true),
         ];
     }

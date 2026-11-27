@@ -18,6 +18,8 @@ use Filament\Notifications\Notification;
 use Filament\Support\Enums\Width;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Enums\ColumnManagerLayout;
+use Filament\Tables\Enums\FiltersLayout;
 use Filament\Tables\Filters\Filter;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
@@ -46,6 +48,7 @@ class NfsesTable
             ->poll('5s')
             ->defaultSort('created_at', 'desc')
             ->striped()
+            ->columnManagerLayout(ColumnManagerLayout::Modal)
             ->recordAction(fn (Nfse $record) => Gate::allows('view', $record) ? 'verDetalhesNfse' : null)
             ->columns([
                 TextColumn::make('numero')
@@ -151,7 +154,7 @@ class NfsesTable
                             ->where('contract_id', $id)
                             ->orWhereHas('receivable', fn ($source) => $source->where('contract_id', $id))),
                     )),
-            ])
+            ], layout: FiltersLayout::Modal)
             ->recordActions([
                 Action::make('downloadPdf')
                     ->label('Baixar PDF')->iconButton()->icon('heroicon-o-document-arrow-down')->color('danger')

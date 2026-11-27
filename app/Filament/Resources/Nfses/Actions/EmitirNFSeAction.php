@@ -37,7 +37,7 @@ class EmitirNFSeAction
     public static function make(bool $standalone = false): Action
     {
         $details = [
-            self::serviceField()->columnSpan(['md' => 2])
+            self::serviceField()->columnSpan($standalone ? 'full' : 1)
                 ->live()
                 ->afterStateUpdated(function ($state, Set $set): void {
                     $service = $state ? NfseServiceCode::find($state) : null;
@@ -45,9 +45,9 @@ class EmitirNFSeAction
                         $set('discriminacao', $service->descricao);
                     }
                 }),
-            Textarea::make('discriminacao')->label('Descrição do serviço')->required()->maxLength(2000)->rows(3)->columnSpanFull()
+            Textarea::make('discriminacao')->label('Descrição do serviço')->required()->maxLength(2000)->rows(2)
                 ->default(fn (Contract|Receivable|null $record = null) => $record?->descricao),
-            Textarea::make('observations')->label('Observações na nota')->maxLength(2000)->rows(2)->columnSpanFull(),
+            Textarea::make('observations')->label('Observações na nota')->maxLength(2000)->rows(2),
         ];
 
         if ($standalone) {
@@ -55,8 +55,7 @@ class EmitirNFSeAction
                 Select::make('client_id')->label('Cliente')->required()->searchable()->native(false)->live()
                     ->options(fn (): array => Client::orderBy('razao_social')->pluck('razao_social', 'id')->all())
                     ->optionsLimit(fn (Select $component): int => max(1, count($component->getOptions())))
-                    ->afterStateUpdated(fn (Set $set) => $set('retain_iss', null))
-                    ->columnSpanFull(),
+                    ->afterStateUpdated(fn (Set $set) => $set('retain_iss', null)),
                 CurrencyInput::make('valor', '0.01', shiftCents: true)->label('Valor (R$)')->required(),
             );
         } else {
@@ -68,7 +67,7 @@ class EmitirNFSeAction
 
         $issuance = [
             Select::make('retain_iss')->label('ISS retido pelo tomador nesta nota')
-                ->boolean('Sim', 'Não', 'Selecione Sim ou Não')->required()->columnSpanFull()
+                ->boolean('Sim', 'Não', 'Selecione Sim ou Não')->required()
                 ->helperText(function (Get $get, Contract|Receivable|null $record = null): string {
                     $client = $record?->client ?? Client::find($get('client_id'));
 
@@ -87,11 +86,11 @@ class EmitirNFSeAction
             Section::make('Dados da nota')
                 ->icon('heroicon-o-document-text')->iconColor('primary')->compact()
                 ->extraAttributes(['class' => 'nfse-modal-section'])
-                ->columns(['md' => 3])->columnSpanFull()->schema($details),
+                ->columns(['md' => 2])->columnSpanFull()->schema($details),
             Section::make('Emissão e tributação')
                 ->icon('heroicon-o-calendar-days')->iconColor('info')->compact()
                 ->extraAttributes(['class' => 'nfse-modal-section'])
-                ->columns(['md' => 3])->columnSpanFull()->schema($issuance),
+                ->columns(['md' => 2])->columnSpanFull()->schema($issuance),
         ];
         if ($standalone) {
             $fields[] = Hidden::make('request_id')->default(fn () => (string) Str::uuid())->required()->rules(['uuid']);
@@ -108,7 +107,19 @@ class EmitirNFSeAction
             ->modalWidth('5xl')
             ->stickyModalFooter()
             ->modalSubmitActionLabel('Emitir NFS-e')
-            ->modalDescription(fn () => Api::environment() === 'sandbox' ? 'Asaas Sandbox · Portal Nacional' : 'Asaas Produção · Portal Nacional')
+            ->modalDescription(function (Contract|Receivable|null $record = null): HtmlString {
+                $environment = Api::environment() === 'sandbox' ? 'Asaas Sandbox' : 'Asaas Produção';
+                $description = "{$environment} · Portal Nacional";
+
+                $origin = match (true) {
+                    $record === null => 'Nota avulsa',
+                    $record instanceof Contract => "Contrato {$record->numero} (integral)",
+                    $record->contract !== null => "Parcela {$record->numero_parcela} do contrato {$record->contract->numero}",
+                    default => "Conta a receber #{$record->id}",
+                };
+
+                return new HtmlString(e($description).'<br><strong>Origem da nota:</strong> '.e($origin));
+            })
             ->schema($fields)
             ->action(function (array $data, Contract|Receivable|null $record = null) use ($standalone): void {
                 Gate::authorize('create', Nfse::class);
