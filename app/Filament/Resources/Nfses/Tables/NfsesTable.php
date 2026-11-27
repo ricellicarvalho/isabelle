@@ -88,11 +88,20 @@ class NfsesTable
                     ->tooltip(fn (Nfse $record) => $record->ultimo_erro),
 
                 IconColumn::make('ambiente')->label('Ambiente')->alignCenter()
-                    ->state(fn (Nfse $record) => $record->ambiente === '2' ? 'sandbox' : null)
-                    ->icon('heroicon-o-beaker')->color('warning')
-                    ->tooltip(fn (Nfse $record) => $record->ambiente === '2' ? 'Sandbox / Homologação' : null),
+                    ->icon(fn (string $state): ?string => match ($state) {
+                        '1' => 'heroicon-o-shield-check',
+                        '2' => 'heroicon-o-beaker',
+                        default => null,
+                    })
+                    ->color(fn (string $state): string => $state === '1' ? 'success' : 'warning')
+                    ->tooltip(fn (Nfse $record): ?string => match ($record->ambiente) {
+                        '1' => 'Produção',
+                        '2' => 'Sandbox / Homologação',
+                        default => null,
+                    })
+                    ->toggleable(isToggledHiddenByDefault: true),
 
-                TextColumn::make('contract.numero')->label('Contrato')->placeholder('—')
+                TextColumn::make('contract.numero')->label('Contrato')->placeholder('—')->alignCenter()
                     ->tooltip(function (Nfse $record): ?HtmlString {
                         $contract = $record->contractVersion ?? $record->contract;
 
