@@ -359,10 +359,9 @@ class EmitirNFSeAction
             Select::make('issuance_mode')->label('Quando emitir')
                 ->options(['now' => 'Agora', 'scheduled' => 'Agendar'])
                 ->default('now')->required()->live()
-                ->visible(fn () => Api::environment() === 'sandbox')
-                ->helperText('Agora solicita o processamento imediato ao Asaas Sandbox.'),
+                ->helperText('Agora solicita o início do processamento ao Asaas. A emissão é confirmada após a autorização fiscal.'),
             DatePicker::make('effective_date')->label('Data programada de emissão')->required()->default(now())->minDate(today())
-                ->hidden(fn (Get $get) => Api::environment() === 'sandbox' && $get('issuance_mode') === 'now'),
+                ->hidden(fn (Get $get) => $get('issuance_mode') === 'now'),
         ];
     }
 

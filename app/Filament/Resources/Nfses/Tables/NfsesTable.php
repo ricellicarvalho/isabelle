@@ -234,6 +234,33 @@ class NfsesTable
                             Notification::make()->title('Solicitação registrada para processamento')->send();
                         }),
 
+                    Action::make('tentarNovamenteAsaas')
+                        ->label('Tentar emissão novamente')
+                        ->icon('heroicon-o-arrow-path')
+                        ->visible(fn (Nfse $record) => Gate::allows('create', Nfse::class) && Gate::allows('update', $record)
+                            && app(Invoices::class)->canRetryFiscalError($record))
+                        ->requiresConfirmation()
+                        ->modalDescription('Confirme após corrigir a causa da rejeição no Asaas. O Isabelle consultará a situação atual e usará a mesma nota.')
+                        ->action(function (Nfse $record): void {
+                            Gate::authorize('create', Nfse::class);
+                            Gate::authorize('update', $record);
+
+                            try {
+                                $requested = app(Invoices::class)->retryFiscalError($record);
+                                $record->refresh();
+                                if ($record->asaas_status === 'ERROR') {
+                                    Notification::make()->title('A emissão requer atenção')
+                                        ->body($record->ultimo_erro)->warning()->send();
+
+                                    return;
+                                }
+
+                                Notification::make()->title($requested ? 'Solicitação encaminhada ao Asaas' : 'Situação atualizada')->send();
+                            } catch (IntegrationException $exception) {
+                                Notification::make()->title('Reenvio sem confirmação')->body($exception->getMessage())->warning()->send();
+                            }
+                        }),
+
                     ActionGroup::make([CancelarNFSeAction::make()])->dropdown(false),
                 ])->iconButton()->icon('heroicon-m-ellipsis-vertical')->tooltip('Mais ações')
                     ->dropdownWidth(Width::Small)->extraDropdownAttributes(['class' => 'nfse-row-actions']),

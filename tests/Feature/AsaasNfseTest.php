@@ -381,14 +381,14 @@ class AsaasNfseTest extends TestCase
         Http::assertSent(fn (Request $request) => ! $request->hasHeader('access_token'));
     }
 
-    public function test_sandbox_now_requests_issuance_once_for_the_same_scheduled_invoice(): void
+    public function test_now_requests_issuance_once_for_the_same_invoice_scheduled_today(): void
     {
         $note = new Nfse([
             'provider' => 'asaas', 'asaas_environment' => 'sandbox',
             'asaas_status' => 'SCHEDULED', 'status' => 'pendente',
             'asaas_id' => 'inv_1', 'asaas_customer_id' => 'cus_1',
             'asaas_reference' => (string) Str::uuid(),
-            'asaas_request' => ['issueNow' => true, 'effectiveDate' => today()->addDay()->toDateString()],
+            'asaas_request' => ['issueNow' => true, 'effectiveDate' => today()->toDateString()],
             'created_by' => User::factory()->create()->id, 'numero_rps' => 0, 'serie_rps' => '',
             'valor' => 100, 'aliquota' => 0, 'item_lista_servico' => '', 'discriminacao' => 'Teste',
         ]);
@@ -411,6 +411,45 @@ class AsaasNfseTest extends TestCase
         self::assertNotEmpty($note->fresh()->asaas_request['authorizationStartedAt']);
         self::assertCount(1, Http::recorded(fn (Request $request) => $request->method() === 'POST'
             && str_ends_with($request->url(), '/invoices/inv_1/authorize')));
+    }
+
+    public function test_automatic_and_manual_authorization_retries_use_the_existing_invoice(): void
+    {
+        $note = Nfse::create([
+            'provider' => 'asaas', 'asaas_environment' => 'sandbox', 'ambiente' => '2',
+            'asaas_status' => 'SCHEDULED', 'status' => 'pendente',
+            'asaas_id' => 'inv_retry', 'asaas_customer_id' => 'cus_1',
+            'asaas_reference' => (string) Str::uuid(),
+            'asaas_request' => [
+                'issueNow' => true, 'effectiveDate' => today()->addDay()->toDateString(),
+                'authorizationStartedAt' => now()->subMinutes(4)->toIso8601String(),
+            ],
+            'asaas_checked_at' => now()->subMinutes(4),
+            'created_by' => User::factory()->create()->id, 'numero_rps' => 0, 'serie_rps' => '',
+            'valor' => 100, 'aliquota' => 0, 'item_lista_servico' => '', 'discriminacao' => 'Teste',
+        ]);
+        $remote = ['id' => 'inv_retry', 'externalReference' => $note->asaas_reference, 'customer' => 'cus_1'];
+        Http::preventStrayRequests();
+        Http::fake([
+            '*/invoices/inv_retry/authorize' => Http::sequence()
+                ->push($remote + ['status' => 'ERROR'])
+                ->push($remote + ['status' => 'SYNCHRONIZED']),
+            '*/invoices/inv_retry' => Http::sequence()
+                ->push($remote + ['status' => 'SCHEDULED'])
+                ->push($remote + ['status' => 'ERROR']),
+        ]);
+        $this->mock(Fiscal::class)->shouldReceive('forEmission')->once()->andReturn([]);
+
+        $this->artisan('nfse:reconcile-asaas')->assertSuccessful();
+        self::assertSame('ERROR', $note->refresh()->asaas_status);
+        self::assertNotEmpty($note->asaas_request['authorizationRetriedAt']);
+        $this->artisan('nfse:reconcile-asaas')->assertSuccessful();
+        Http::assertSentCount(2);
+
+        self::assertTrue(app(Invoices::class)->retryFiscalError($note));
+        self::assertSame('SYNCHRONIZED', $note->refresh()->asaas_status);
+        Http::assertSentCount(4);
+        $this->assertDatabaseCount('nfses', 1);
     }
 
     public function test_invoice_timeout_reconciles_without_reposting_and_ignores_old_status(): void

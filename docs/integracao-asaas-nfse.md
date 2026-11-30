@@ -66,7 +66,8 @@ O comando `php artisan nfse:reconcile-asaas` processa os eventos pendentes e faz
 - `GET /v3/fiscalInfo/`, `GET /v3/fiscalInfo/municipalOptions`, `GET /v3/myAccount/commercialInfo/` e `GET /v3/fiscalInfo/federalServiceCodes`.
 - `GET /v3/customers/{id}`, `GET /v3/customers?cpfCnpj=...` e `POST /v3/customers`.
 - `POST /v3/invoices`, `GET /v3/invoices?externalReference=...`, `GET /v3/invoices/{id}` e `POST /v3/invoices/{id}/cancel`.
-- No Sandbox, **Agora** cria a nota com data futura e solicita antecipação imediatamente via `POST /v3/invoices/{id}/authorize` para o mesmo identificador. Cada nota recebe uma tentativa de antecipação. **Agendar** segue a data escolhida. **Emitida** exige o resultado `AUTHORIZED` do Asaas.
+- **Agora** cria a nota e solicita o início do processamento via `POST /v3/invoices/{id}/authorize` para o mesmo identificador. Em produção, usa a data atual conforme orientação do suporte do Asaas. No Sandbox, mantém a data futura usada na homologação. A partir de três minutos, a conciliação pode repetir a autorização uma única vez após o Asaas confirmar que a nota continua agendada. **Agendar** segue a data escolhida. **Emitida** exige o resultado `AUTHORIZED` do Asaas.
+- Para rejeições fiscais, consulte o motivo no painel Asaas. Depois de corrigir a causa, use **Tentar emissão novamente** na linha da nota. O Isabelle consulta o estado remoto antes de solicitar nova autorização para o mesmo identificador.
 - A criação de webhook via API está disponível em `POST /v3/webhooks`. A configuração desta entrega usa o painel para identificar e editar o webhook existente sem afetar outros destinos.
 
 ## Sandbox local

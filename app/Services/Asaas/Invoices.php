@@ -7,11 +7,14 @@ use App\Models\Contract;
 use App\Models\Nfse;
 use App\Models\NfseServiceCode;
 use App\Models\Receivable;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class Invoices
 {
+    public const AUTHORIZATION_RETRY_MINUTES = 3;
+
     public const STATUSES = [
         'SCHEDULED' => ['pendente', 'Agendada'],
         'SYNCHRONIZED' => ['processando', 'Em processamento fiscal'],
@@ -70,13 +73,13 @@ class Invoices
             default => "request:{$requestId}",
         };
 
-        $issueNow = $environment === 'sandbox' && ($data['issuance_mode'] ?? null) === 'now';
+        $issueNow = ($data['issuance_mode'] ?? null) === 'now';
         $request = [
             'issueNow' => $issueNow,
             'mapping' => $mapping,
             'retainIssConfirmed' => true,
             'municipalServiceName' => $mapping['name'] ?? $service->descricao,
-            'effectiveDate' => $issueNow ? today()->addDay()->toDateString() : $data['effective_date'],
+            'effectiveDate' => $issueNow ? $this->immediateEffectiveDate($environment) : $data['effective_date'],
             'observations' => $data['observations'] ?? '',
             'documentHash' => hash('sha256', $document),
         ];
@@ -190,7 +193,9 @@ class Invoices
         $mapping['taxes']['retainIss'] = $note->iss_retido === '1';
         $request['mapping'] = $mapping;
         $request['municipalServiceName'] = $mapping['name'] ?? $service->descricao;
-        $request['effectiveDate'] = ($request['issueNow'] ?? false) ? today()->addDay()->toDateString() : $effectiveDate;
+        $request['effectiveDate'] = ($request['issueNow'] ?? false)
+            ? $this->immediateEffectiveDate($note->asaas_environment)
+            : $effectiveDate;
 
         $updated = Nfse::whereKey($note->id)->where('asaas_status', 'LOCAL_ERROR')
             ->whereNull('asaas_id')->whereNull('asaas_customer_id')->update([
@@ -294,28 +299,79 @@ class Invoices
         }
 
         $applied = $this->apply($note, $remote);
-        $this->requestImmediateIssuance($note->fresh());
+        if (($remote['status'] ?? null) === 'SCHEDULED') {
+            $this->requestImmediateIssuance($note->fresh(), allowRetry: true);
+        }
 
         return $applied;
     }
 
-    private function requestImmediateIssuance(Nfse $note): void
+    private function immediateEffectiveDate(string $environment): string
     {
-        if ($note->asaas_environment !== 'sandbox' || ! $this->isCurrent($note) || $note->trashed()
+        return $environment === 'sandbox' ? today()->addDay()->toDateString() : today()->toDateString();
+    }
+
+    private function requestImmediateIssuance(Nfse $note, bool $allowRetry = false): void
+    {
+        if (! $this->isCurrent($note) || $note->trashed()
             || $note->asaas_status !== 'SCHEDULED' || ! $note->asaas_id
             || ($note->asaas_request['issueNow'] ?? null) !== true
-            || ($note->asaas_request['effectiveDate'] ?? '') <= today()->toDateString()) {
+            || ($note->asaas_request['effectiveDate'] ?? '') < today()->toDateString()) {
             return;
         }
 
-        // Persiste a tentativa antes do POST para que job, webhook e conciliação não a repitam.
-        $claimed = Nfse::whereKey($note->id)->where('asaas_status', 'SCHEDULED')
-            ->whereNull('asaas_request->authorizationStartedAt')
-            ->update(['asaas_request->authorizationStartedAt' => now()->toIso8601String()]);
+        $query = Nfse::whereKey($note->id)->where('asaas_status', 'SCHEDULED')
+            ->whereNull('asaas_request->manualAuthorizationStartedAt');
+        $startedAt = $note->asaas_request['authorizationStartedAt'] ?? null;
+        if ($startedAt === null) {
+            $claimed = $query->whereNull('asaas_request->authorizationStartedAt')
+                ->update(['asaas_request->authorizationStartedAt' => now()->toIso8601String()]);
+        } elseif ($allowRetry && Carbon::parse($startedAt)->lte(now()->subMinutes(self::AUTHORIZATION_RETRY_MINUTES))) {
+            $claimed = $query->whereNull('asaas_request->authorizationRetriedAt')
+                ->update(['asaas_request->authorizationRetriedAt' => now()->toIso8601String()]);
+        } else {
+            return;
+        }
+
+        if ($claimed) {
+            $this->authorizeExisting($note, 'SCHEDULED');
+        }
+    }
+
+    public function canRetryFiscalError(Nfse $note): bool
+    {
+        return $this->isCurrent($note) && ! $note->trashed() && $note->asaas_status === 'ERROR'
+            && filled($note->asaas_id) && filled($note->asaas_customer_id);
+    }
+
+    public function retryFiscalError(Nfse $note): bool
+    {
+        if (! $this->canRetryFiscalError($note)) {
+            throw new IntegrationException('A nota não está disponível para reenvio neste ambiente.');
+        }
+
+        $remote = $this->api->get('invoices/'.rawurlencode($note->asaas_id));
+        $this->apply($note, $remote);
+        if ($remote['status'] !== 'ERROR') {
+            return false;
+        }
+
+        $this->fiscal->forEmission();
+        $claimed = Nfse::whereKey($note->id)->where('asaas_status', 'ERROR')
+            ->where(fn ($query) => $query->whereNull('asaas_request->manualAuthorizationStartedAt')
+                ->orWhere('asaas_request->manualAuthorizationStartedAt', '<=', now()->subMinutes(self::AUTHORIZATION_RETRY_MINUTES)->toIso8601String()))
+            ->update(['asaas_request->manualAuthorizationStartedAt' => now()->toIso8601String()]);
         if (! $claimed) {
-            return;
+            throw new IntegrationException('A situação da nota mudou ou já houve uma tentativa recente. Consulte a situação antes de tentar novamente.');
         }
 
+        $this->authorizeExisting($note, 'ERROR');
+
+        return true;
+    }
+
+    private function authorizeExisting(Nfse $note, string $expectedStatus): void
+    {
         try {
             $path = 'invoices/'.rawurlencode($note->asaas_id);
             $result = $this->api->post($path.'/authorize');
@@ -325,9 +381,12 @@ class Invoices
                 $this->apply($note->fresh(), $this->api->get($path));
             }
         } catch (IntegrationException $exception) {
-            Nfse::whereKey($note->id)->where('asaas_status', 'SCHEDULED')->update([
+            Nfse::whereKey($note->id)->where('asaas_status', $expectedStatus)->update([
                 'ultimo_erro' => 'Antecipação sem confirmação. A nota será consultada automaticamente. '.$exception->getMessage(),
             ]);
+            if ($expectedStatus === 'ERROR') {
+                throw $exception;
+            }
         }
     }
 
@@ -371,7 +430,9 @@ class Invoices
 
         return DB::transaction(function () use ($note, $id, $status, $remote) {
             $current = Nfse::withTrashed()->lockForUpdate()->findOrFail($note->id);
-            if (! $this->canTransition($current->asaas_status, $status)) {
+            $resumed = $current->asaas_status === 'ERROR' && isset($current->asaas_request['manualAuthorizationStartedAt'])
+                && in_array($status, ['SCHEDULED', 'SYNCHRONIZED'], true);
+            if (! $resumed && ! $this->canTransition($current->asaas_status, $status)) {
                 return true;
             }
 

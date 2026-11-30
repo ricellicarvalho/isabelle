@@ -58,10 +58,29 @@ class ReconcileAsaasInvoices extends Command
             $invoices->submit($note);
         }
 
-        foreach ($notes->where(function ($query) {
-            $query->whereIn('asaas_status', ['SUBMITTING', 'SCHEDULED', 'SYNCHRONIZED', 'PROCESSING_CANCELLATION'])
-                ->orWhere(fn ($query) => $query->where('asaas_status', 'AUTHORIZED')->whereNotNull('asaas_cancellation_requested_at'));
-        })->where(fn ($query) => $query->whereNull('asaas_checked_at')->orWhere('asaas_checked_at', '<', now()->subMinutes(15)))
+        $retryCutoff = now()->subMinutes(Invoices::AUTHORIZATION_RETRY_MINUTES);
+        foreach ($notes->where(function ($query) use ($retryCutoff) {
+            $query->where(function ($regular) {
+                $regular->where(function ($statuses) {
+                    $statuses->whereIn('asaas_status', ['SUBMITTING', 'SCHEDULED', 'SYNCHRONIZED', 'PROCESSING_CANCELLATION'])
+                        ->orWhere(fn ($status) => $status->where('asaas_status', 'AUTHORIZED')->whereNotNull('asaas_cancellation_requested_at'));
+                })->where(fn ($checked) => $checked->whereNull('asaas_checked_at')
+                    ->orWhere('asaas_checked_at', '<', now()->subMinutes(15)));
+            })->orWhere(function ($retry) use ($retryCutoff) {
+                $retry->where(function ($status) use ($retryCutoff) {
+                    $status->where(fn ($scheduled) => $scheduled->where('asaas_status', 'SCHEDULED')
+                        ->where('asaas_request->effectiveDate', '>=', today()->toDateString())
+                        ->where('asaas_request->authorizationStartedAt', '<=', $retryCutoff->toIso8601String())
+                        ->whereNull('asaas_request->authorizationRetriedAt')
+                        ->whereNull('asaas_request->manualAuthorizationStartedAt'))
+                        ->orWhere(fn ($error) => $error->where('asaas_status', 'ERROR')
+                            ->whereBetween('asaas_request->manualAuthorizationStartedAt', [
+                                now()->subMinutes(15)->toIso8601String(), $retryCutoff->toIso8601String(),
+                            ]));
+                })->where(fn ($checked) => $checked->whereNull('asaas_checked_at')
+                    ->orWhere('asaas_checked_at', '<=', $retryCutoff));
+            });
+        })
             ->oldest('asaas_checked_at')->limit(20)->get() as $note) {
             try {
                 $invoices->refresh($note);
