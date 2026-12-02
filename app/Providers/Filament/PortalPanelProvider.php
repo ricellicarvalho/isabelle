@@ -31,7 +31,7 @@ class PortalPanelProvider extends PanelProvider
             ->authGuard('portal')
             ->login(\App\Filament\Portal\Pages\Auth\Login::class)
             ->brandName('Portal do Cliente')
-            ->brandLogo(asset('images/logo.png'))
+            ->brandLogo(fn () => view('filament.brand-logo'))
             ->brandLogoHeight('3.5rem')
             ->favicon(asset('images/logo.png'))
             ->font('Kode Mono')

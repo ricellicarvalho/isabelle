@@ -39,7 +39,7 @@ class AdminPanelProvider extends PanelProvider
             ->default()
             ->font('Kode Mono')
             ->favicon(asset('images/logo.png'))
-            ->brandLogo(asset('images/logo.png'))
+            ->brandLogo(fn () => view('filament.brand-logo'))
             ->brandLogoHeight('3rem')
             ->brandName('Instituto Alves Neves')
             ->id('admin')
